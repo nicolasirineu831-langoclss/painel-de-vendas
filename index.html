@@ -28,7 +28,7 @@
 <section id="dados" class="pane hidden"><div class="card"><h2>Backup e privacidade</h2><p class="muted small">Exporte seus dados regularmente. O backup contém informações comerciais dos contatos.</p><button onclick="exportData()">Exportar backup JSON</button><label style="display:block;margin-top:18px">Restaurar backup JSON</label><input type="file" id="backupFile" accept=".json,application/json"><button class="secondary" onclick="importData()">Importar backup</button><p id="dataMsg" class="muted small"></p></div></section>
 </div></main>
 <script>
-const SUPABASE_URL="COLE_A_URL_DO_SUPABASE";
+const SUPABASE_URL="https://tsuvmfjkeqgootwoaqct.supabase.co";
 const SUPABASE_ANON_KEY="COLE_A_CHAVE_ANON_PUBLIC";
 let sb=null,user=null,leads=[],products=[],templates=[];
 const defaults=[
