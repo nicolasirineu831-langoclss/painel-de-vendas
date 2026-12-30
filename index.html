@@ -20,7 +20,7 @@
 <div class="card"><h2>Atalhos</h2><div class="row"><button onclick="tab('buscar')">＋ Buscar negócios</button><button class="secondary" onclick="tab('contatos')">Ver contatos</button></div></div>
 </section>
 <section id="buscar" class="pane hidden">
-<div class="card"><h2>Agente de busca comercial</h2><p class="muted small">Pesquisa dados publicados no OpenStreetMap. A cobertura de telefones varia por região; confirme os dados antes de abordar.</p><label>Cidade e estado</label><input id="city" placeholder="Ex.: Bragança, Pará, Brasil"><label>Tipo de negócio</label><select id="kind"><option value="barbearia">Barbearia</option><option value="escola">Escola / reforço escolar</option><option value="academia">Academia</option><option value="grafica">Gráfica</option><option value="restaurante">Restaurante</option><option value="dentista">Clínica odontológica</option><option value="beleza">Salão / estética</option><option value="qualquer">Comércio local</option></select><button onclick="searchPlaces()" id="searchBtn">Pesquisar negócios</button><p id="searchMsg" class="muted small"></p><div id="found"></div></div>
+<div class="card"><h2>Agente de busca comercial</h2><p class="muted small">Pesquisa dados públicos do OpenStreetMap e mostra somente negócios com telefone brasileiro válido e DDD. A fonte não confirma se o número possui WhatsApp.</p><label>Cidade e estado</label><input id="city" placeholder="Ex.: Bragança, Pará, Brasil"><label>Tipo de negócio</label><select id="kind"><option value="barbearia">Barbearia</option><option value="escola">Escola / reforço escolar</option><option value="academia">Academia</option><option value="grafica">Gráfica</option><option value="restaurante">Restaurante</option><option value="dentista">Clínica odontológica</option><option value="beleza">Salão / estética</option><option value="qualquer">Comércio local</option></select><button onclick="searchPlaces()" id="searchBtn">Pesquisar negócios</button><p id="searchMsg" class="muted small"></p><div id="found"></div></div>
 </section>
 <section id="contatos" class="pane hidden"><div class="card"><div class="headerline"><h2>Carteira de contatos</h2><button onclick="manualForm()">＋ Manual</button></div><input id="filterText" placeholder="Buscar nome, telefone ou cidade" oninput="renderLeads()"><div class="row"><select id="filterStatus" onchange="renderLeads()"><option value="">Todas as situações</option><option>A enviar</option><option>Enviado</option><option>Respondeu</option><option>Comprou</option><option>Não quis</option><option>Não chamar</option></select><select id="filterProduct" onchange="renderLeads()"><option value="">Todos os produtos</option></select></div><div id="leadList"></div></div><div id="manual" class="card hidden"><h2>Novo contato manual</h2><label>Nome do negócio</label><input id="mName"><label>Telefone comercial</label><input id="mPhone" placeholder="DDD + número"><label>Cidade</label><input id="mCity"><button onclick="saveManual()">Salvar contato</button> <button class="secondary" onclick="el('manual').classList.add('hidden')">Cancelar</button></div></section>
 <section id="mensagens" class="pane hidden"><div class="card"><h2>Modelos de mensagem</h2><p class="muted small">Edite os textos. Use {nome}, {produto} e {preco} como campos automáticos.</p><div id="templates"></div><button onclick="saveTemplates()">Salvar modelos</button></div></section>
@@ -30,7 +30,7 @@
 <script>
 const SUPABASE_URL="https://tsuvmfjkeqgootwoaqct.supabase.co";
 const SUPABASE_ANON_KEY="sb_publishable_hmGjQ-CjubhXtLKhvT9ysg_SNGLyy4-";
-let sb=null,user=null,leads=[],products=[],templates=[];
+let sb=null,user=null,leads=[],products=[],templates=[],foundBusinesses=[];
 const defaults=[
 {id:"cadeira-ebook",name:"Cadeira Cheia — e-book",price:27,link:""},
 {id:"cadeira-kit",name:"Cadeira Cheia — kit",price:47,link:""},
@@ -43,7 +43,26 @@ const defaultTemplates=[
 {key:"caro",name:"Está caro",body:"Entendo perfeitamente. O material foi pensado para entregar orientações práticas e você pode conferir os detalhes antes de decidir: {link}. Sem compromisso."},
 {key:"pos",name:"Pós-venda",body:"Obrigado pela confiança e pela compra! Espero que o material seja útil. Se precisar de ajuda com o acesso, pode me responder por aqui."}
 ];
-const el=id=>document.getElementById(id), money=n=>(Number(n)||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"}), norm=p=>(p||"").replace(/\D/g,"");
+const el=id=>document.getElementById(id);
+const money=n=>(Number(n)||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+function normBrazilPhone(value){
+  let raw=String(value||"").trim();
+  const waMatch=raw.match(/(?:wa\.me\/|whatsapp\.com\/send\?phone=)([+\d\s().-]+)/i);
+  if(waMatch) raw=waMatch[1];
+  raw=raw.split(/[;,|]/)[0].replace(/(?:ramal|ext\.?)\s*\d+.*$/i,"");
+  let d=raw.replace(/\D/g,"");
+  if(d.startsWith("0055")) d=d.slice(2);
+  if(d.startsWith("55")&&(d.length===12||d.length===13)) return d;
+  if(d.length===10||d.length===11) return "55"+d;
+  return "";
+}
+const norm=normBrazilPhone;
+function formatPhone(value){
+  const d=norm(value);
+  if(!d) return String(value||"");
+  const national=d.slice(2), ddd=national.slice(0,2), local=national.slice(2);
+  return `+55 (${ddd}) ${local.length===9?local.slice(0,5)+"-"+local.slice(5):local.slice(0,4)+"-"+local.slice(4)}`;
+}
 function init(){if(SUPABASE_URL.startsWith("COLE_")){el("login").classList.remove("hidden");el("loginMsg").textContent="Configure a URL e a chave pública do Supabase no arquivo index.html.";return}
 sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);sb.auth.getSession().then(({data})=>{if(data.session){user=data.session.user;start()}else el("login").classList.remove("hidden")});sb.auth.onAuthStateChange((_e,s)=>{if(s){user=s.user;start()}else{user=null;el("app").classList.add("hidden");el("login").classList.remove("hidden")}})}
 async function login(){let {error}=await sb.auth.signInWithPassword({email:el("email").value,password:el("password").value});el("loginMsg").textContent=error?error.message:"Acesso autorizado."}
@@ -54,30 +73,87 @@ function tab(id){document.querySelectorAll(".pane").forEach(x=>x.classList.add("
 document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 function renderAll(){renderStats();renderLeads();renderProducts();renderTemplates();let opts='<option value="">Todos os produtos</option>'+products.map(p=>`<option>${esc(p.name)}</option>`).join("");el("filterProduct").innerHTML=opts}
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-function renderStats(){let sent=leads.filter(x=>["Enviado","Respondeu","Comprou","Não quis"].includes(x.status)).length,res=leads.filter(x=>["Respondeu","Comprou","Não quis"].includes(x.status)).length,sales=leads.filter(x=>x.status==="Comprou");el("sAbordados").textContent=sent;el("sRespostas").textContent=res;el("sVendas").textContent=sales.length;el("sValor").textContent=money(sales.reduce((s,x)=>s+Number(x.sale_value||0),0));let due=leads.filter(x=>x.status==="Enviado"&&!x.followup_done&&x.followup_at&&new Date(x.followup_at)<=new Date());el("dueCount").textContent=due.length;el("dueList").innerHTML=due.length?due.map(x=>`<div class="item"><b>${esc(x.name)}</b> · ${esc(x.phone)}<div class="actions"><button onclick="openWhats(${x.id},'retorno')">Abrir retorno</button><button class="secondary" onclick="markFollow(${x.id})">Marcar retorno feito</button></div></div>`).join(""):"Nenhum retorno pendente." ;el("byProduct").innerHTML=products.map(p=>{let ss=sales.filter(x=>x.product_name===p.name);return `<div class="item">${esc(p.name)} <b style="float:right">${ss.length} venda(s) · ${money(ss.reduce((a,x)=>a+Number(x.sale_value||0),0))}</b></div>`}).join("")}
+function renderStats(){let sent=leads.filter(x=>["Enviado","Respondeu","Comprou","Não quis"].includes(x.status)).length,res=leads.filter(x=>["Respondeu","Comprou","Não quis"].includes(x.status)).length,sales=leads.filter(x=>x.status==="Comprou");el("sAbordados").textContent=sent;el("sRespostas").textContent=res;el("sVendas").textContent=sales.length;el("sValor").textContent=money(sales.reduce((s,x)=>s+Number(x.sale_value||0),0));let due=leads.filter(x=>x.status==="Enviado"&&!x.followup_done&&x.followup_at&&new Date(x.followup_at)<=new Date());el("dueCount").textContent=due.length;el("dueList").innerHTML=due.length?due.map(x=>`<div class="item"><b>${esc(x.name)}</b> · ${esc(formatPhone(x.phone))}<div class="actions"><button onclick="openWhats(${x.id},'retorno')">Abrir retorno</button><button class="secondary" onclick="markFollow(${x.id})">Marcar retorno feito</button></div></div>`).join(""):"Nenhum retorno pendente." ;el("byProduct").innerHTML=products.map(p=>{let ss=sales.filter(x=>x.product_name===p.name);return `<div class="item">${esc(p.name)} <b style="float:right">${ss.length} venda(s) · ${money(ss.reduce((a,x)=>a+Number(x.sale_value||0),0))}</b></div>`}).join("")}
 function renderLeads(){if(!el("leadList"))return;let q=(el("filterText").value||"").toLowerCase(),st=el("filterStatus").value,pr=el("filterProduct").value;let arr=leads.filter(x=>(!st||x.status===st)&&(!pr||x.product_name===pr)&&[x.name,x.phone,x.city].join(" ").toLowerCase().includes(q));el("leadList").innerHTML=arr.length?arr.map(x=>leadCard(x)).join(""):'<div class="empty">Nenhum contato encontrado.</div>'}
-function leadCard(x){return `<div class="item"><div class="headerline"><b>${esc(x.name)}</b><span class="pill ${x.status==="Não chamar"?"orange":""}">${esc(x.status)}</span></div><div class="muted small">${esc(x.phone)} · ${esc(x.city||"")} · ${esc(x.source||"Cadastro manual")}</div><div class="small">Produto: ${esc(x.product_name||"Não definido")}</div><div class="actions"><button onclick="openWhats(${x.id},'primeiro')">WhatsApp</button><button class="secondary" onclick="editLead(${x.id})">Editar situação</button><button class="danger" onclick="blockLead(${x.id})">Não chamar</button></div></div>`}
-async function searchPlaces(){let city=el("city").value.trim(),kind=el("kind").value;if(!city){el("searchMsg").textContent="Informe a cidade.";return}el("searchBtn").disabled=true;el("searchMsg").textContent="Pesquisando no OpenStreetMap...";el("found").innerHTML="";try{let {data:{session}}=await sb.auth.getSession();let r=await fetch(SUPABASE_URL+"/functions/v1/buscar-negocios",{method:"POST",headers:{Authorization:"Bearer "+session.access_token,"Content-Type":"application/json",apikey:SUPABASE_ANON_KEY},body:JSON.stringify({city,kind})});let j=await r.json();if(!r.ok){
-  const detalhes = Array.isArray(j.diagnostics)
-    ? j.diagnostics.join("\n")
-    : "";
-
-  throw Error(
-    (j.error || "Falha na pesquisa") +
-    (detalhes ? "\n\nDetalhes:\n" + detalhes : "")
-  );
-}let results=j.results||[];el("searchMsg").textContent=`${results.length} resultado(s). Revise antes de adicionar.`;el("found").innerHTML=results.length?results.map((x,i)=>`<div class="item"><b>${esc(x.name)}</b><div class="muted small">${esc(x.phone||"Sem telefone público")} · ${esc(x.city)} · OpenStreetMap</div><div class="actions"><button ${!x.phone?"disabled":""} onclick="approveFoundEncoded('${encodeURIComponent(JSON.stringify(x))}')">Aprovar contato</button></div></div>`).join(""):'<div class="empty">Nenhum negócio com dados úteis foi encontrado. Tente outra categoria ou cidade.</div>'}catch(e){el("searchMsg").textContent="Erro: "+e.message}finally{el("searchBtn").disabled=false}}
-async function approveFoundEncoded(s){return approveFound(JSON.parse(decodeURIComponent(s)))}
-async function approveFound(x){if(!x.phone){alert("Sem telefone comercial público; não foi adicionado.");return}await addLead({name:x.name,phone:x.phone,city:x.city,source:x.source||"OpenStreetMap",status:"A enviar",product_name:suggest(x.kind)});alert("Contato aprovado e salvo, se ainda não existia.");await loadAll();renderAll()}
+function leadCard(x){return `<div class="item"><div class="headerline"><b>${esc(x.name)}</b><span class="pill ${x.status==="Não chamar"?"orange":""}">${esc(x.status)}</span></div><div class="muted small">${esc(formatPhone(x.phone))} · ${esc(x.city||"")} · ${esc(x.source||"Cadastro manual")}</div><div class="small">Produto: ${esc(x.product_name||"Não definido")}</div><div class="actions"><button onclick="openWhats(${x.id},'primeiro')">WhatsApp</button><button class="secondary" onclick="editLead(${x.id})">Editar situação</button><button class="danger" onclick="blockLead(${x.id})">Não chamar</button></div></div>`}
+async function searchPlaces(){
+  const city=el("city").value.trim(), kind=el("kind").value;
+  if(!city){el("searchMsg").textContent="Informe a cidade e o estado.";return}
+  el("searchBtn").disabled=true;
+  el("searchMsg").textContent="Pesquisando estabelecimentos e validando telefones...";
+  el("found").innerHTML="";
+  try{
+    const {data:{session}}=await sb.auth.getSession();
+    if(!session?.access_token) throw new Error("Sua sessão expirou. Entre novamente.");
+    const response=await fetch(SUPABASE_URL+"/functions/v1/buscar-negocios",{
+      method:"POST",
+      headers:{
+        Authorization:"Bearer "+session.access_token,
+        "Content-Type":"application/json",
+        apikey:SUPABASE_ANON_KEY
+      },
+      body:JSON.stringify({city,kind})
+    });
+    const raw=await response.text();
+    let data;
+    try{data=JSON.parse(raw)}catch{throw new Error("O servidor retornou uma resposta inválida (HTTP "+response.status+").")}
+    if(!response.ok){
+      const wait=data.retryAfterSeconds||Number(response.headers.get("Retry-After"))||0;
+      throw new Error((data.error||"Falha na pesquisa")+(wait>0?" Aguarde "+Math.ceil(wait/60)+" minuto(s).":"")+(data.details&&data.details!==data.error?" Detalhes: "+data.details:""));
+    }
+    const results=(Array.isArray(data.results)?data.results:[]).filter(x=>x&&x.name&&norm(x.phone));
+    const summary=data.contactSummary||{};
+    el("searchMsg").textContent=
+      `${results.length} negócio(s) com telefone comercial válido. `+
+      `${summary.whatsapp||0} com WhatsApp informado na fonte e `+
+      `${summary.phoneWithoutWhatsappConfirmation||0} com telefone sem confirmação de WhatsApp.`;
+    let notice=data.notice||"Confira os dados antes de entrar em contato.";
+    foundBusinesses=results;
+    el("found").innerHTML=
+      (data.attribution?`<p class="muted small">${esc(notice)}<br>${esc(data.attribution)}</p>`:`<p class="muted small">${esc(notice)}</p>`)+
+      (results.length?results.map((x,i)=>`<div class="item">
+          <b>${esc(x.name)}</b>
+          <div class="muted small">${esc(formatPhone(x.phone))} · ${esc(x.city||city)}</div>
+          <div class="small">${esc(x.contactType||"Telefone comercial; WhatsApp não confirmado")}</div>
+          <div class="actions"><button onclick="approveFoundAt(${i})">Adicionar à carteira</button></div>
+        </div>`).join(""):'<div class="empty">Nenhum estabelecimento com telefone brasileiro válido foi encontrado nesta busca. Isso não significa que não existam negócios na região; muitos cadastros públicos não informam telefone.</div>');
+  }catch(e){
+    el("searchMsg").textContent="Erro: "+(e?.message||"Não foi possível concluir a pesquisa.");
+  }finally{el("searchBtn").disabled=false}
+}
+async function approveFoundAt(index){const item=foundBusinesses[index];if(item) return approveFound(item)}
+async function approveFound(x){
+  const phone=norm(x.phone);
+  if(!phone){alert("Telefone inválido ou sem DDD. O contato não foi adicionado.");return}
+  const saved=await addLead({name:x.name,phone,city:x.city,source:x.source||"OpenStreetMap",status:"A enviar",product_name:suggest(x.kind)});
+  if(saved) alert("Contato adicionado à carteira. O número ainda precisa ser confirmado no WhatsApp.");
+  await loadAll();renderAll();
+}
 function suggest(k){let map={barbearia:"Cadeira Cheia — e-book",escola:"Missão Algoritmo",academia:"Primeiro Cliente pelo Celular",grafica:"Primeiro Cliente pelo Celular",restaurante:"Primeiro Cliente pelo Celular",dentista:"Primeiro Cliente pelo Celular",beleza:"Cadeira Cheia — e-book"};return map[k]||products[0]?.name||""}
-async function addLead(x){let phone=norm(x.phone);if(!phone)return;let blocked=leads.find(l=>norm(l.phone)===phone&&l.status==="Não chamar");if(blocked){alert("Este número está na lista permanente 'Não chamar'.");return}let existing=leads.find(l=>norm(l.phone)===phone);if(existing)return;let product=products.find(p=>p.name===x.product_name);let {error}=await sb.from("leads").insert({owner_id:user.id,name:x.name,phone:x.phone,phone_normalized:phone,city:x.city,source:x.source,status:x.status||"A enviar",product_name:x.product_name||"",product_id:product?.id||null});if(error&&error.code!=="23505")alert(error.message)}
+async function addLead(x){
+  const phone=norm(x.phone);
+  if(!phone){alert("Informe um telefone brasileiro válido com DDD.");return false}
+  const blocked=leads.find(l=>norm(l.phone)===phone&&l.status==="Não chamar");
+  if(blocked){alert("Este número está na lista 'Não chamar' e não pode ser reativado.");return false}
+  const existing=leads.find(l=>norm(l.phone)===phone);
+  if(existing){alert("Este número já está na sua carteira.");return false}
+  const product=products.find(p=>p.name===x.product_name);
+  const {error}=await sb.from("leads").insert({
+    owner_id:user.id,name:x.name,phone,phone_normalized:phone,
+    city:x.city||"",source:x.source||"Cadastro manual",
+    status:x.status||"A enviar",product_name:x.product_name||"",
+    product_id:product?.id||null
+  });
+  if(error){if(error.code==="23505"){alert("Este número já está cadastrado.");return false}alert("Não foi possível salvar o contato: "+error.message);return false}
+  return true;
+}
 function manualForm(){el("manual").classList.remove("hidden")}
-async function saveManual(){let x={name:el("mName").value.trim(),phone:el("mPhone").value.trim(),city:el("mCity").value.trim(),source:"Cadastro manual",status:"A enviar",product_name:products[0]?.name};if(!x.name||!norm(x.phone)){alert("Preencha nome e telefone.");return}await addLead(x);await loadAll();renderAll();el("manual").classList.add("hidden")}
+async function saveManual(){let x={name:el("mName").value.trim(),phone:el("mPhone").value.trim(),city:el("mCity").value.trim(),source:"Cadastro manual",status:"A enviar",product_name:products[0]?.name};if(!x.name||!norm(x.phone)){alert("Preencha o nome e um telefone brasileiro válido com DDD.");return}const saved=await addLead(x);if(saved){await loadAll();renderAll();el("manual").classList.add("hidden");el("mName").value="";el("mPhone").value="";el("mCity").value=""}}
 async function editLead(id){let x=leads.find(a=>a.id===id);let status=prompt("Nova situação:\nA enviar, Enviado, Respondeu, Comprou, Não quis, Não chamar",x.status);if(!status||!["A enviar","Enviado","Respondeu","Comprou","Não quis","Não chamar"].includes(status))return;let patch={status};if(status==="Enviado"){patch.last_contact_at=new Date().toISOString();patch.followup_at=new Date(Date.now()+3*86400000).toISOString();patch.followup_done=false}if(status==="Comprou"){let val=prompt("Valor recebido (R$):",x.sale_value||products.find(p=>p.name===x.product_name)?.price||0);patch.sale_value=Number(val)||0;patch.purchased_at=new Date().toISOString()}if(status==="Não chamar"){patch.followup_done=true;patch.followup_at=null}let {error}=await sb.from("leads").update(patch).eq("id",id);if(error)alert(error.message);await loadAll();renderAll()}
 async function blockLead(id){if(!confirm("Bloquear este número permanentemente para novas abordagens?"))return;let {error}=await sb.from("leads").update({status:"Não chamar",followup_done:true,followup_at:null}).eq("id",id);if(error)alert(error.message);await loadAll();renderAll()}
 async function markFollow(id){let {error}=await sb.from("leads").update({followup_done:true}).eq("id",id);if(error)alert(error.message);await loadAll();renderAll()}
 function messageFor(x,key){let t=templates.find(a=>a.key===key)||defaultTemplates.find(a=>a.key===key);let p=products.find(a=>a.name===x.product_name)||{};return (t?.body||"").replaceAll("{nome}",x.name||"").replaceAll("{produto}",x.product_name||p.name||"").replaceAll("{preco}",money(p.price||0)).replaceAll("{link}",p.kiwify_url||"")}
-function openWhats(id,key){let x=leads.find(a=>a.id===id);if(!x||x.status==="Não chamar")return;let phone=norm(x.phone);if(phone.length<10){alert("Telefone inválido. Confira o DDD e o número.");return}let msg=messageFor(x,key);window.open("https://wa.me/55"+phone+"?text="+encodeURIComponent(msg),"_blank");if(key==="primeiro"&&x.status==="A enviar"){setTimeout(async()=>{if(confirm("Você enviou a mensagem pelo WhatsApp?\n\nOK = marcar como Enviado e programar um único retorno em 3 dias.\nCancelar = manter A enviar.")){let {error}=await sb.from("leads").update({status:"Enviado",last_contact_at:new Date().toISOString(),followup_at:new Date(Date.now()+3*86400000).toISOString(),followup_done:false}).eq("id",id);if(error)alert(error.message);await loadAll();renderAll()}},700)}}
+function openWhats(id,key){let x=leads.find(a=>a.id===id);if(!x||x.status==="Não chamar")return;let phone=norm(x.phone);if(!phone){alert("Telefone inválido. Confira o DDD e o número.");return}let msg=messageFor(x,key);window.open("https://wa.me/"+phone+"?text="+encodeURIComponent(msg),"_blank","noopener");if(key==="primeiro"&&x.status==="A enviar"){setTimeout(async()=>{if(confirm("Você enviou a mensagem pelo WhatsApp?\n\nOK = marcar como Enviado e programar um único retorno em 3 dias.\nCancelar = manter A enviar.")){let {error}=await sb.from("leads").update({status:"Enviado",last_contact_at:new Date().toISOString(),followup_at:new Date(Date.now()+3*86400000).toISOString(),followup_done:false}).eq("id",id);if(error)alert(error.message);await loadAll();renderAll()}},700)}}
 function renderProducts(){el("products").innerHTML=products.map((p,i)=>`<div class="item"><label>Nome</label><input id="pn${i}" value="${esc(p.name)}"><div class="productrow"><div><label>Preço (R$)</label><input id="pp${i}" type="number" min="0" step=".01" value="${p.price}"></div><div><label>ID</label><input value="${esc(p.id||"novo")}" disabled></div></div><label>Link de checkout Kiwify</label><input id="pl${i}" type="url" placeholder="https://..." value="${esc(p.kiwify_url||p.link||"")}"></div>`).join("")}
 async function saveProducts(){for(let i=0;i<products.length;i++){let p=products[i],name=el("pn"+i).value.trim(),price=Number(el("pp"+i).value)||0,url=el("pl"+i).value.trim();let payload={owner_id:user.id,name,price,kiwify_url:url};let q=p.id&&typeof p.id==="number"?sb.from("products").update(payload).eq("id",p.id):sb.from("products").insert(payload);let {error}=await q;if(error)alert(error.message)}await loadAll();renderAll();alert("Produtos salvos.")}
 function renderTemplates(){el("templates").innerHTML=templates.map((t,i)=>`<div class="item"><b>${esc(t.name)}</b><textarea id="tb${i}" rows="4">${esc(t.body)}</textarea></div>`).join("")}
